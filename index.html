@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Teleprompter</title>
+<meta name="claude:search" content="A phone teleprompter that shows the front camera full screen and scrolls a script near the lens while you record a video. Speed and text size can be changed during a take, and the finished video can be saved to the phone.">
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;border:0;border-radius:999px;background:rgba(255,255,255,.18);min-height:44px;min-width:44px;padding:0 16px;cursor:pointer}
+button:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+.hide{display:none!important}
+/* setup screen */
+#setup{position:fixed;inset:0;overflow-y:auto;background:#0f1a2b;padding:calc(16px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom))}
+#setup .wrap{max-width:640px;margin:0 auto;display:grid;gap:14px}
+h1{font-size:32px;line-height:1.05;margin:8px 0 0}
+p.lead{margin:0;color:#c8d3e6}
+textarea{width:100%;min-height:40vh;font:16px/1.5 inherit;font-family:inherit;color:#10223a;background:#fff;border-radius:12px;border:0;padding:12px;resize:vertical}
+label{display:grid;gap:4px;font-size:15px;color:#c8d3e6}
+input[type=range]{width:100%;accent-color:#ffd23f;height:32px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.go{background:#ffd23f;color:#10223a;font-weight:700;font-size:18px;min-height:52px;flex:1}
+.small{font-size:13px;color:#9fb0c9}
+#err{background:#5a1a1a;border-radius:12px;padding:12px}
+/* prompter screen */
+#stage{position:fixed;inset:0}
+video#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+video#cam.mirror{transform:scaleX(-1)}
+#prompt{position:absolute;left:0;right:0;top:0;height:42%;overflow:hidden;background:rgba(0,0,0,.55);padding-top:env(safe-area-inset-top);-webkit-mask-image:linear-gradient(#000 80%,transparent);mask-image:linear-gradient(#000 80%,transparent)}
+#text{padding:24px 18px 60vh;font-weight:600;line-height:1.35;white-space:pre-wrap;text-align:center;will-change:transform;text-shadow:0 1px 3px #000}
+#text.flip{transform-origin:center}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:10px 10px calc(10px + env(safe-area-inset-bottom));display:grid;gap:8px;background:linear-gradient(transparent,rgba(0,0,0,.7) 30%)}
+#bar .row{justify-content:center;gap:8px}
+.val{min-width:64px;text-align:center;font-variant-numeric:tabular-nums;font-size:15px}
+#rec{width:72px;height:72px;min-height:72px;border-radius:50%;background:#fff;padding:0;position:relative}
+#rec::after{content:"";position:absolute;inset:12px;border-radius:50%;background:#e5261f;transition:all .15s}
+#rec.on::after{inset:22px;border-radius:6px}
+#timer{position:absolute;top:calc(42% + 10px);left:50%;transform:translateX(-50%);background:#e5261f;padding:2px 12px;border-radius:999px;font-weight:700;font-variant-numeric:tabular-nums}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:120px;font-weight:800;text-shadow:0 2px 10px #000;pointer-events:none}
+/* review */
+#review{position:fixed;inset:0;background:#000;display:grid;grid-template-rows:1fr auto}
+#review video{width:100%;height:100%;object-fit:contain;background:#000}
+#review .row{justify-content:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom))}
+#review .save{background:#ffd23f;color:#10223a;font-weight:700}
+#msg{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top));transform:translateX(-50%);background:#10223a;padding:8px 14px;border-radius:10px;font-size:15px;z-index:9;max-width:90vw;text-align:center}
+@media(prefers-reduced-motion:reduce){#rec::after{transition:none}}
+</style>
+</head>
+<body>
+
+<section id="setup">
+ <div class="wrap">
+  <h1>Teleprompter</h1>
+  <p class="lead">Paste your script, then start the camera. The words scroll near the top of the screen, close to the front lens.</p>
+  <textarea id="script" aria-label="Script" placeholder="Paste or type your script here"></textarea>
+  <p class="small" id="sampleNote">The text above is sample text. Replace it with your script; it stays saved on this phone.</p>
+  <label>Starting speed <span id="spdOut"></span>
+   <input type="range" id="spd" min="10" max="200" step="5" value="45">
+  </label>
+  <label>Text size <span id="sizeOut"></span>
+   <input type="range" id="size" min="20" max="64" step="2" value="34">
+  </label>
+  <label class="row" style="display:flex;gap:10px"><input type="checkbox" id="mirror" checked style="width:22px;height:22px"> Show the camera like a mirror (saved video is not flipped)</label>
+  <div id="err" class="hide"></div>
+  <div class="row"><button class="go" id="start">Start camera</button></div>
+  <p class="small">Tips: tap the script to pause or resume it. Use the minus and plus buttons to change speed while you record. Pressing record counts down 3, 2, 1 and starts the scroll.</p>
+ </div>
+</section>
+
+<section id="stage" class="hide">
+ <video id="cam" playsinline autoplay muted class="mirror"></video>
+ <div id="prompt"><div id="text"></div></div>
+ <div id="timer" class="hide">0:00</div>
+ <div id="count" class="hide"></div>
+ <div id="bar">
+  <div class="row">
+   <button id="slower" aria-label="Slower">−</button>
+   <span class="val" id="spdVal"></span>
+   <button id="faster" aria-label="Faster">+</button>
+   <button id="smaller" aria-label="Smaller text">A−</button>
+   <button id="bigger" aria-label="Bigger text">A+</button>
+  </div>
+  <div class="row">
+   <button id="back">Edit</button>
+   <button id="restart">Restart</button>
+   <button id="rec" aria-label="Record"></button>
+   <button id="play">Play</button>
+   <button id="flipCam" aria-label="Switch camera">Flip</button>
+  </div>
+ </div>
+</section>
+
+<section id="review" class="hide">
+ <video id="playback" playsinline controls></video>
+ <div class="row">
+  <button id="discard">Discard</button>
+  <button class="save" id="save">Save video</button>
+  <button id="again">Record again</button>
+ </div>
+</section>
+
+<div id="msg" class="hide" role="status"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const SAMPLE="Good morning, everyone!\n\nThis is a sample script so you can see how the teleprompter works. Replace it with your own words.\n\nSpeak naturally and let the text keep pace with you. If it runs ahead, tap the minus button. If you catch up, tap plus.\n\nYou can tap the words any time to pause, and tap again to keep going.\n\nThank you, and have a great day.";
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+let speed=+(store.get('tp_speed')||45), size=+(store.get('tp_size')||34);
+let facing='user', stream=null, rec=null, chunks=[], blob=null, mime='';
+let y=0, playing=false, last=0, t0=0, tick=null, wake=null;
+
+const saved=store.get('tp_script');
+$('script').value=saved??SAMPLE;
+$('sampleNote').classList.toggle('hide',saved!=null&&saved!==SAMPLE);
+$('spd').value=speed;$('size').value=size;
+$('mirror').checked=store.get('tp_mirror')!=='0';
+
+function show(t,ms=2500){const m=$('msg');m.textContent=t;m.classList.remove('hide');clearTimeout(show.t);show.t=setTimeout(()=>m.classList.add('hide'),ms)}
+function labels(){$('spdOut').textContent=speed;$('sizeOut').textContent=size+'px';$('spdVal').textContent='Speed '+speed;$('text').style.fontSize=size+'px'}
+labels();
+
+$('script').addEventListener('input',e=>{store.set('tp_script',e.target.value);$('sampleNote').classList.add('hide')});
+$('spd').addEventListener('input',e=>{speed=+e.target.value;store.set('tp_speed',speed);labels()});
+$('size').addEventListener('input',e=>{size=+e.target.value;store.set('tp_size',size);labels()});
+$('mirror').addEventListener('change',e=>store.set('tp_mirror',e.target.checked?'1':'0'));
+
+function setSpeed(d){speed=Math.max(5,Math.min(300,speed+d));store.set('tp_speed',speed);$('spd').value=speed;labels()}
+function setSize(d){size=Math.max(16,Math.min(80,size+d));store.set('tp_size',size);$('size').value=size;labels()}
+
+async function openCam(){
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ stream=await navigator.mediaDevices.getUserMedia({
+  video:{facingMode:facing,width:{ideal:1920},height:{ideal:1080}},
+  audio:{echoCancellation:true,noiseSuppression:true}
+ });
+ const v=$('cam');v.srcObject=stream;
+ v.classList.toggle('mirror',facing==='user'&&$('mirror').checked);
+ try{await v.play()}catch(e){}
+}
+
+async function lockScreen(){try{wake=await navigator.wakeLock?.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('stage').classList.contains('hide'))lockScreen()});
+
+$('start').addEventListener('click',async()=>{
+ const err=$('err');err.classList.add('hide');
+ if(!navigator.mediaDevices?.getUserMedia){err.textContent='This browser cannot use the camera here. Open this page in Chrome (Android) or Safari (iPhone) at its https web address.';err.classList.remove('hide');return}
+ try{await openCam()}catch(e){
+  err.textContent=(e.name==='NotAllowedError')?'The camera or microphone was blocked. Allow both for this site in your browser settings, then try again.':'The camera could not start: '+e.message;
+  err.classList.remove('hide');return}
+ $('text').textContent=$('script').value||' ';
+ $('setup').classList.add('hide');$('stage').classList.remove('hide');
+ reset();lockScreen();
+});
+
+function render(){$('text').style.transform='translateY('+(-y)+'px)'}
+function reset(){y=0;render()}
+function frame(now){
+ if(!playing)return;
+ const dt=(now-last)/1000;last=now;
+ y+=speed*dt*(size/34);
+ const max=$('text').scrollHeight-$('prompt').clientHeight*0.35;
+ if(y>=max){y=max;pause()}
+ render();requestAnimationFrame(frame)}
+function play(){if(playing)return;playing=true;last=performance.now();$('play').textContent='Pause';requestAnimationFrame(frame)}
+function pause(){playing=false;$('play').textContent='Play'}
+$('play').addEventListener('click',()=>playing?pause():play());
+$('prompt').addEventListener('click',()=>playing?pause():play());
+$('restart').addEventListener('click',()=>{pause();reset()});
+$('slower').addEventListener('click',()=>setSpeed(-5));
+$('faster').addEventListener('click',()=>setSpeed(5));
+$('smaller').addEventListener('click',()=>setSize(-2));
+$('bigger').addEventListener('click',()=>setSize(2));
+$('back').addEventListener('click',()=>{if(rec&&rec.state==='recording')return show('Stop recording first');pause();$('stage').classList.add('hide');$('setup').classList.remove('hide');if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;wake?.release?.()});
+$('flipCam').addEventListener('click',async()=>{if(rec&&rec.state==='recording')return show('Stop recording first');facing=facing==='user'?'environment':'user';try{await openCam()}catch(e){show('Could not switch camera')}});
+
+function pickMime(){
+ const list=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+ if(!window.MediaRecorder)return null;
+ return list.find(m=>MediaRecorder.isTypeSupported?.(m))??'';
+}
+
+function countdown(n){return new Promise(res=>{const c=$('count');c.classList.remove('hide');const step=()=>{if(n===0){c.classList.add('hide');return res()}c.textContent=n--;setTimeout(step,1000)};step()})}
+
+$('rec').addEventListener('click',async()=>{
+ if(rec&&rec.state==='recording'){rec.stop();return}
+ mime=pickMime();
+ if(mime===null){show('This browser cannot record video. Try Chrome or an updated Safari.',4000);return}
+ pause();reset();
+ await countdown(3);
+ chunks=[];
+ try{rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:6e6}:undefined)}catch(e){rec=new MediaRecorder(stream)}
+ rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+ rec.onstop=()=>{
+  clearInterval(tick);$('timer').classList.add('hide');$('rec').classList.remove('on');pause();
+  const type=rec.mimeType||mime||'video/webm';
+  blob=new Blob(chunks,{type});
+  const pb=$('playback');if(pb.src)URL.revokeObjectURL(pb.src);pb.src=URL.createObjectURL(blob);
+  $('review').classList.remove('hide');
+ };
+ rec.start(1000);
+ $('rec').classList.add('on');
+ t0=Date.now();$('timer').textContent='0:00';$('timer').classList.remove('hide');
+ tick=setInterval(()=>{const s=Math.floor((Date.now()-t0)/1000);$('timer').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')},500);
+ play();
+});
+
+function fileName(){
+ const d=new Date(),p=n=>String(n).padStart(2,'0');
+ const ext=(blob.type.includes('mp4'))?'mp4':'webm';
+ return 'video-'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+'.'+ext;
+}
+$('save').addEventListener('click',async()=>{
+ if(!blob)return;
+ const name=fileName();
+ const file=new File([blob],name,{type:blob.type});
+ if(navigator.canShare?.({files:[file]})){
+  try{await navigator.share({files:[file],title:name});return}catch(e){if(e.name==='AbortError')return}
+ }
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+ show('Saved to your Downloads');
+});
+function closeReview(){const pb=$('playback');pb.pause();$('review').classList.add('hide');reset()}
+$('again').addEventListener('click',closeReview);
+$('discard').addEventListener('click',()=>{blob=null;closeReview();show('Video discarded')});
+}
+</script>
+</body>
+</html>
