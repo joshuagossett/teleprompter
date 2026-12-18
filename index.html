@@ -194,14 +194,19 @@ $('rec').addEventListener('click',async()=>{
  chunks=[];
  try{rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:6e6}:undefined)}catch(e){rec=new MediaRecorder(stream)}
  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+ rec.onerror=e=>show('Recording problem: '+(e.error?.message||e.error?.name||'unknown')+'. Try again.',6000);
  rec.onstop=()=>{
   clearInterval(tick);$('timer').classList.add('hide');$('rec').classList.remove('on');pause();
+  const took=(Date.now()-t0)/1000;
   const type=rec.mimeType||mime||'video/webm';
   blob=new Blob(chunks,{type});
   const pb=$('playback');if(pb.src)URL.revokeObjectURL(pb.src);pb.src=URL.createObjectURL(blob);
+  pb.onloadedmetadata=()=>{const d=pb.duration;if(isFinite(d)&&took>10&&d<took*0.8)show('This video looks shorter than the recording time ('+Math.round(d)+' of '+Math.round(took)+' seconds).',8000)};
   $('review').classList.remove('hide');
  };
- rec.start(1000);
+ // No timeslice: the phone writes one complete file when recording stops.
+ // Recording in 1-second pieces made Android save a split MP4 that players cut off after a few seconds.
+ rec.start();
  $('rec').classList.add('on');
  t0=Date.now();$('timer').textContent='0:00';$('timer').classList.remove('hide');
  tick=setInterval(()=>{const s=Math.floor((Date.now()-t0)/1000);$('timer').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')},500);
